@@ -8,6 +8,10 @@
 (define-constant ERR-NOT-MEMBER (err u106))
 (define-constant ERR-INVALID-PROJECT (err u107))
 
+(define-constant ERR-REPUTATION-UPDATE (err u108))
+
+(define-data-var total-reputation-points uint u0)
+
 (define-data-var total-members uint u0)
 (define-data-var total-projects uint u0)
 (define-data-var treasury-balance uint u0)
@@ -171,4 +175,93 @@
 
 (define-read-only (has-voted (project-id uint) (member principal))
   (is-some (map-get? member-votes { project-id: project-id, member: member }))
+)
+
+
+(define-map member-reputation principal {
+  contribution-score: uint,
+  proposal-success-rate: uint,
+  total-proposals: uint,
+  successful-proposals: uint,
+  voting-participation: uint,
+  total-votes: uint,
+  last-updated: uint
+})
+
+(define-map project-impact uint {
+  environmental-score: uint,
+  roi-score: uint,
+  community-rating: uint,
+  impact-multiplier: uint
+})
+
+(define-public (update-member-reputation (member principal) (activity-type (string-ascii 20)))
+  (let ((current-rep (default-to {
+    contribution-score: u100,
+    proposal-success-rate: u0,
+    total-proposals: u0,
+    successful-proposals: u0,
+    voting-participation: u0,
+    total-votes: u0,
+    last-updated: stacks-block-height
+  } (map-get? member-reputation member))))
+    (begin
+      (if (is-eq activity-type "vote")
+        (map-set member-reputation member (merge current-rep {
+          voting-participation: (+ (get voting-participation current-rep) u10),
+          total-votes: (+ (get total-votes current-rep) u1),
+          last-updated: stacks-block-height
+        }))
+        (if (is-eq activity-type "proposal")
+          (map-set member-reputation member (merge current-rep {
+            total-proposals: (+ (get total-proposals current-rep) u1),
+            last-updated: stacks-block-height
+          }))
+          false
+        )
+      )
+      (ok true)
+    )
+  )
+)
+
+(define-public (score-project-impact (project-id uint) (env-score uint) (roi-score uint) (community-rating uint))
+  (let ((caller tx-sender))
+    (asserts! (is-eq caller CONTRACT-OWNER) ERR-UNAUTHORIZED)
+    (asserts! (<= env-score u100) ERR-INVALID-AMOUNT)
+    (asserts! (<= roi-score u100) ERR-INVALID-AMOUNT)
+    (asserts! (<= community-rating u100) ERR-INVALID-AMOUNT)
+    (let ((impact-multiplier (/ (+ env-score roi-score community-rating) u3)))
+      (map-set project-impact project-id {
+        environmental-score: env-score,
+        roi-score: roi-score,
+        community-rating: community-rating,
+        impact-multiplier: impact-multiplier
+      })
+      (ok impact-multiplier)
+    )
+  )
+)
+
+(define-read-only (get-member-reputation (member principal))
+  (map-get? member-reputation member)
+)
+
+(define-read-only (get-project-impact (project-id uint))
+  (map-get? project-impact project-id)
+)
+
+(define-read-only (calculate-voting-weight (member principal))
+  (let ((base-stake (default-to u0 (map-get? members member)))
+        (reputation (default-to {
+          contribution-score: u100,
+          proposal-success-rate: u0,
+          total-proposals: u0,
+          successful-proposals: u0,
+          voting-participation: u0,
+          total-votes: u0,
+          last-updated: u0
+        } (map-get? member-reputation member))))
+    (+ base-stake (/ (get contribution-score reputation) u10))
+  )
 )
