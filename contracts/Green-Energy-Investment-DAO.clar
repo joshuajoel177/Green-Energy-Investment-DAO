@@ -8,6 +8,11 @@
 (define-constant ERR-NOT-MEMBER (err u106))
 (define-constant ERR-INVALID-PROJECT (err u107))
 
+(define-constant ERR-MILESTONE-NOT-FOUND (err u109))
+(define-constant ERR-MILESTONE-COMPLETED (err u110))
+(define-constant ERR-INVALID-MILESTONE (err u111))
+(define-constant ERR-FUNDS-ALREADY-RELEASED (err u112))
+
 (define-constant ERR-REPUTATION-UPDATE (err u108))
 
 (define-data-var total-reputation-points uint u0)
@@ -264,4 +269,90 @@
         } (map-get? member-reputation member))))
     (+ base-stake (/ (get contribution-score reputation) u10))
   )
+)
+
+
+(define-map project-milestones 
+  { project-id: uint, milestone-id: uint }
+  {
+    name: (string-ascii 50),
+    description: (string-ascii 150),
+    funding-percentage: uint,
+    status: (string-ascii 15),
+    completed-at: (optional uint),
+    funds-released: uint
+  }
+)
+
+(define-map project-milestone-count uint uint)
+
+(define-public (create-milestone 
+  (project-id uint)
+  (name (string-ascii 50))
+  (description (string-ascii 150))
+  (funding-percentage uint)
+)
+  (let ((caller tx-sender)
+        (milestone-count (default-to u0 (map-get? project-milestone-count project-id)))
+        (new-milestone-id (+ milestone-count u1)))
+    (match (map-get? projects project-id)
+      project-data
+      (begin
+        (asserts! (is-eq caller (get proposer project-data)) ERR-UNAUTHORIZED)
+        (asserts! (and (<= funding-percentage u100) (> funding-percentage u0)) ERR-INVALID-AMOUNT)
+        (map-set project-milestones 
+          { project-id: project-id, milestone-id: new-milestone-id }
+          {
+            name: name,
+            description: description,
+            funding-percentage: funding-percentage,
+            status: "pending",
+            completed-at: none,
+            funds-released: u0
+          }
+        )
+        (map-set project-milestone-count project-id new-milestone-id)
+        (ok new-milestone-id)
+      )
+      ERR-PROJECT-NOT-FOUND
+    )
+  )
+)
+
+(define-public (complete-milestone (project-id uint) (milestone-id uint))
+  (let ((caller tx-sender))
+    (asserts! (is-eq caller CONTRACT-OWNER) ERR-UNAUTHORIZED)
+    (match (map-get? project-milestones { project-id: project-id, milestone-id: milestone-id })
+      milestone-data
+      (begin
+        (asserts! (is-eq (get status milestone-data) "pending") ERR-MILESTONE-COMPLETED)
+        (match (map-get? projects project-id)
+          project-data
+          (let ((funding-amount (/ (* (get funding-goal project-data) (get funding-percentage milestone-data)) u100)))
+            (asserts! (is-eq (get status project-data) "funded") ERR-INVALID-PROJECT)
+            (try! (as-contract (stx-transfer? funding-amount tx-sender (get proposer project-data))))
+            (map-set project-milestones 
+              { project-id: project-id, milestone-id: milestone-id }
+              (merge milestone-data {
+                status: "completed",
+                completed-at: (some stacks-block-height),
+                funds-released: funding-amount
+              })
+            )
+            (ok funding-amount)
+          )
+          ERR-PROJECT-NOT-FOUND
+        )
+      )
+      ERR-MILESTONE-NOT-FOUND
+    )
+  )
+)
+
+(define-read-only (get-milestone (project-id uint) (milestone-id uint))
+  (map-get? project-milestones { project-id: project-id, milestone-id: milestone-id })
+)
+
+(define-read-only (get-project-milestone-count (project-id uint))
+  (default-to u0 (map-get? project-milestone-count project-id))
 )
