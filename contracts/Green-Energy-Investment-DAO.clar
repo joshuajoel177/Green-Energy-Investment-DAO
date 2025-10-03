@@ -356,3 +356,85 @@
 (define-read-only (get-project-milestone-count (project-id uint))
   (default-to u0 (map-get? project-milestone-count project-id))
 )
+
+(define-map delegations 
+  principal 
+  {
+    delegate-to: principal,
+    delegated-at: uint,
+    active: bool
+  }
+)
+
+(define-map delegate-power principal uint)
+
+(define-public (delegate-voting-power (delegate principal))
+  (let (
+    (caller tx-sender)
+    (member-stake (default-to u0 (map-get? members caller)))
+    (existing-delegation (map-get? delegations caller))
+  )
+    (asserts! (> member-stake u0) ERR-NOT-MEMBER)
+    (asserts! (not (is-eq caller delegate)) ERR-INVALID-AMOUNT)
+    (asserts! (is-some (map-get? members delegate)) ERR-NOT-MEMBER)
+    (match existing-delegation
+      current-del
+      (if (get active current-del)
+        (let ((old-delegate (get delegate-to current-del)))
+          (map-set delegate-power old-delegate 
+            (- (default-to u0 (map-get? delegate-power old-delegate)) member-stake))
+          true
+        )
+        true
+      )
+      true
+    )
+    (map-set delegations caller {
+      delegate-to: delegate,
+      delegated-at: stacks-block-height,
+      active: true
+    })
+    (map-set delegate-power delegate 
+      (+ (default-to u0 (map-get? delegate-power delegate)) member-stake))
+    (ok true)
+  )
+)
+
+(define-public (revoke-delegation)
+  (let (
+    (caller tx-sender)
+    (member-stake (default-to u0 (map-get? members caller)))
+  )
+    (asserts! (> member-stake u0) ERR-NOT-MEMBER)
+    (match (map-get? delegations caller)
+      delegation-data
+      (begin
+        (asserts! (get active delegation-data) ERR-INVALID-AMOUNT)
+        (let ((delegate (get delegate-to delegation-data)))
+          (map-set delegate-power delegate 
+            (- (default-to u0 (map-get? delegate-power delegate)) member-stake))
+          (map-set delegations caller (merge delegation-data { active: false }))
+          (ok true)
+        )
+      )
+      ERR-INVALID-AMOUNT
+    )
+  )
+)
+
+(define-read-only (get-delegation (member principal))
+  (map-get? delegations member)
+)
+
+(define-read-only (get-delegated-power (delegate principal))
+  (default-to u0 (map-get? delegate-power delegate))
+)
+
+(define-read-only (get-total-voting-power (member principal))
+  (let (
+    (own-stake (default-to u0 (map-get? members member)))
+    (delegated (default-to u0 (map-get? delegate-power member)))
+  )
+    (+ own-stake delegated)
+  )
+)
