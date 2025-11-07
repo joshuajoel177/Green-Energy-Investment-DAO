@@ -15,6 +15,12 @@
 
 (define-constant ERR-REPUTATION-UPDATE (err u108))
 
+(define-constant ERR-CONTRACT-PAUSED (err u113))
+(define-constant ERR-CANNOT-CANCEL (err u114))
+
+
+(define-data-var contract-paused bool false)
+
 (define-data-var total-reputation-points uint u0)
 
 (define-data-var total-members uint u0)
@@ -436,5 +442,55 @@
     (delegated (default-to u0 (map-get? delegate-power member)))
   )
     (+ own-stake delegated)
+  )
+)
+
+(define-public (pause-contract)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-UNAUTHORIZED)
+    (asserts! (not (var-get contract-paused)) ERR-CONTRACT-PAUSED)
+    (var-set contract-paused true)
+    (ok true)
+  )
+)
+
+(define-public (unpause-contract)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-UNAUTHORIZED)
+    (asserts! (var-get contract-paused) ERR-INVALID-AMOUNT)
+    (var-set contract-paused false)
+    (ok true)
+  )
+)
+
+(define-public (cancel-project (project-id uint))
+  (let ((caller tx-sender))
+    (match (map-get? projects project-id)
+      project-data
+      (begin
+        (asserts! (is-eq caller (get proposer project-data)) ERR-UNAUTHORIZED)
+        (asserts! (is-eq (get status project-data) "voting") ERR-CANNOT-CANCEL)
+        (map-set projects project-id (merge project-data { 
+          status: "cancelled"
+        }))
+        (ok true)
+      )
+      ERR-PROJECT-NOT-FOUND
+    )
+  )
+)
+
+(define-read-only (is-contract-paused)
+  (var-get contract-paused)
+)
+
+(define-read-only (can-cancel-project (project-id uint) (caller principal))
+  (match (map-get? projects project-id)
+    project-data
+    (and 
+      (is-eq caller (get proposer project-data))
+      (is-eq (get status project-data) "voting")
+    )
+    false
   )
 )
